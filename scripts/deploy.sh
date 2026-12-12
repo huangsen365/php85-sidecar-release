@@ -39,5 +39,7 @@ sed 's/^/    smoke: /' <<< "$smoke"
 ox bash -c "exec 3<>/dev/tcp/$BIND_IP/8500" 2> /dev/null \
     || fail "the old container $OLD cannot reach the sidecar on $BIND_IP:8500 (a firewall, or a network of its own?)"
 echo "the old container $OLD reaches the sidecar on $BIND_IP:8500"
-echo "the sidecar $SC runs on this host; no site uses it yet"
+n=$(ox sh -c 'ls /etc/httpd/conf.d/php85-*.inc 2> /dev/null' | wc -l)
+if [[ $n == 0 ]]; then echo "the sidecar $SC runs on this host; no site uses it yet"
+else echo "the sidecar $SC runs on this host; $n site(s) switched to PHP 8.5 here use it (scripts/site-status.sh lists them)"; fi
 echo "RESULT: OK"

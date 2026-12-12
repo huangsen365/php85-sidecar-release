@@ -1,6 +1,97 @@
 # php85-sidecar
 
-在 CentOS 7 老容器（Remi 在 EL7 上最高只有 php83）旁边，加一个 PHP 8.5 的 php-fpm 小容器。
+在 CentOS 7 老容器（Remi 在 EL7 上最高只有 php83）旁边加一个 PHP 8.5 的 php-fpm 小容器，把站点一个一个切到 PHP 8.5，随时可以切回去。
+
+## 快速开始
+
+在要升级的服务器上，或者一台能 SSH 到它的机器上，打开你的 AI 助手（Claude Code、Codex 这类能在终端里执行命令的），把下面这段复制给它。点代码块右上角的复制按钮就行，一个字都不用改：
+
+```text
+请用 php85-sidecar 把服务器上的一个站点从 php74 升级到 PHP 8.5。
+如果你不是直接运行在那台服务器上，先问我怎么连；之后的命令都在服务器上执行。
+
+1. 取仓库，放到服务器的 /root/php85-sidecar（已经有就跳过）。有 git 就克隆：
+   先试 https://gitee.com/yunbiyun/php85-sidecar-release
+   取不到再用 https://github.com/huangsen365/php85-sidecar-release
+   没有 git 就用 curl 下载源码包，解到 /root/php85-sidecar（tar 带
+   --strip-components=1，去掉包里最外面那层目录），也是先 Gitee 后 GitHub：
+   https://gitee.com/yunbiyun/php85-sidecar-release/repository/archive/main.tar.gz
+   https://github.com/huangsen365/php85-sidecar-release/archive/main.tar.gz
+2. 先完整读仓库里的 AGENTS.md 和 .claude/skills/php85-sidecar/SKILL.md，
+   严格按 SKILL.md 的顺序做，不要跳步，不要自己改脚本。
+3. 这次要做的事：部署 sidecar，再把一个站点切到 PHP 8.5。
+   先做只读预检，把可以迁的站点列给我，由我来选。不要猜，也不要替我决定。
+4. 只读的步骤直接做。会改动服务器的步骤，先告诉我要改什么、影响什么、
+   怎么回滚，等我明确同意再做，一次只做一步。
+5. 脚本的结尾不是 RESULT: OK，或者哪条命令报了错，就停下来，把原因原样告诉我。
+```
+
+它会自己把本仓库取下来（国内走 Gitee），先做只读的预检，把能迁的站点列出来让你选。每个会改动服务器的步骤，它都先说明要改什么、怎么回滚，等你同意才做。
+
+别的事情也是复制一段：
+
+**升级到最新的镜像**（PHP 出了安全更新时）
+
+```text
+请用 php85-sidecar 把服务器上的 PHP 8.5 sidecar 升级到最新的镜像。
+如果你不是直接运行在那台服务器上，先问我怎么连；之后的命令都在服务器上执行。
+
+1. 仓库在服务器的 /root/php85-sidecar，先把它更新到最新。不要删这个目录，
+   里面的 .env、dist/、staging/、backup/ 要保留。
+   目录里有 .git 就 git pull。没有的话，先用 curl -fsSL -o 把源码包下载成
+   一个文件，再用 tar -xzf 解开覆盖，tar 要带上这两个参数：
+   --strip-components=1 -C /root/php85-sidecar
+   源码包先用 Gitee 的，取不到再用 GitHub 的：
+   https://gitee.com/yunbiyun/php85-sidecar-release/repository/archive/main.tar.gz
+   https://github.com/huangsen365/php85-sidecar-release/archive/main.tar.gz
+2. 先完整读仓库里的 AGENTS.md 和 .claude/skills/php85-sidecar/SKILL.md，
+   按 SKILL.md「升级镜像」一节做，不要跳步，不要自己改脚本。
+3. 先只读地告诉我：现在用的镜像、要升到的镜像、这台上哪些站点已经在 8.5 上。
+   已经是最新的就到此为止；不是的话，接着把新镜像取下来（不影响站点）。
+4. 升级时这些站点会中断几秒。先问我这台的流量摘掉了没有，
+   等我明确同意再做。有多台服务器就一台一台来。
+5. 脚本的结尾不是 RESULT: OK，或者哪条命令报了错，就停下来，把原因原样告诉我。
+```
+
+**切回 php74（回滚）**
+
+```text
+请用 php85-sidecar 把服务器上的一个站点从 PHP 8.5 切回 php74（回滚）。
+如果你不是直接运行在那台服务器上，先问我怎么连；之后的命令都在服务器上执行。
+
+1. 仓库在服务器的 /root/php85-sidecar。先完整读里面的 AGENTS.md 和
+   .claude/skills/php85-sidecar/SKILL.md，按 SKILL.md「回滚」一节做。
+2. 先只读地把这台上已经切到 8.5 的站点列给我，由我来选切回哪一个。
+3. 回滚会平滑重载 httpd。先告诉我要做什么，等我明确同意再做。
+4. 做完确认这个站点回到了 php74，把结果告诉我。
+5. 脚本的结尾不是 RESULT: OK，或者哪条命令报了错，就停下来，把原因原样告诉我。
+```
+
+**先在测试机上演练一遍**（不碰生产）
+
+```text
+请用 php85-sidecar 在这台测试机上把 PHP 8.5 的升级流程演练一遍。
+这台不是生产服务器，上面没有真实站点，也没有部署过 sidecar。
+如果你不是直接运行在那台服务器上，先问我怎么连；之后的命令都在服务器上执行。
+
+1. 取仓库，放到 /root/php85-sidecar（已经有就跳过）。有 git 就克隆：
+   先试 https://gitee.com/yunbiyun/php85-sidecar-release
+   取不到再用 https://github.com/huangsen365/php85-sidecar-release
+   没有 git 就用 curl 下载源码包，解到 /root/php85-sidecar（tar 带
+   --strip-components=1，去掉包里最外面那层目录），也是先 Gitee 后 GitHub：
+   https://gitee.com/yunbiyun/php85-sidecar-release/repository/archive/main.tar.gz
+   https://github.com/huangsen365/php85-sidecar-release/archive/main.tar.gz
+2. 先完整读仓库里的 AGENTS.md 和 .claude/skills/php85-sidecar/SKILL.md，
+   按 SKILL.md「演练」一节做，不要跳步，不要自己改脚本。
+3. 这是演练环境，你连续做完，不用每一步问我：取镜像、起演练环境、预检、
+   部署、把演练站点切到 8.5、验证、回滚，最后清理演练环境。
+4. 脚本的结尾不是 RESULT: OK，或者哪条命令报了错，就停下来，把原因原样告诉我。
+5. 做完告诉我：每一步的结果，以及机器上还留着什么。
+```
+
+不用 AI、想手工操作：从「获取本仓库」往下照着做。AI 助手走的也是同一套步骤。
+
+## 原理
 
 - 老容器不动。vhost（`conf2.d`，NAS 上两台共用）里只预先加一行 `IncludeOptional conf.d/php85-<站点>*.inc`，平时什么也不做。
 - 哪台服务器的老容器 `conf.d`（每台自己的）里放了这个站点的 `.inc`，哪台就把这个站点的 PHP 交给 8.5；删掉它再 graceful 就是回滚。所以可以一台一台切。
@@ -80,19 +171,19 @@ sha256sum -c php85-sidecar_<标签>.tar.gz.sha256 && gunzip -c php85-sidecar_<�
 
 ## 交给 AI 来做
 
-仓库里带了给 AI 助手的操作说明。Claude Code、Codex 这类能在终端里执行命令的助手都可以用：
+「快速开始」里的提示词只做三件事：告诉 AI 助手仓库在哪里取、先读哪两个文件、这次要做什么。具体步骤不在提示词里，在仓库里：
 
-1. 在目标服务器上（或者一台能 SSH 到它的机器上）克隆本仓库（见「获取本仓库」，国内用 Gitee 的地址），在仓库目录里启动 AI 助手。
-2. 告诉它要做什么，例如：「按这个仓库的说明，先预检这台服务器，再部署 PHP 8.5 sidecar，然后把 www.example.com 切到 8.5」。
-3. 它先读 `AGENTS.md`，再按 `.claude/skills/php85-sidecar/SKILL.md` 一步步做：先做只读的预检；镜像用 `scripts/fetch-image.sh` 取（先走 Gitee）；每个会改动服务器的步骤都先说明要改什么、怎么回滚，等你确认后再执行。
+1. 助手先读 `AGENTS.md`（必须遵守的规则），再按 `.claude/skills/php85-sidecar/SKILL.md` 一步步做。
+2. 它先做只读的预检；镜像用 `scripts/fetch-image.sh` 取（先走 Gitee）；每个会改动服务器的步骤都先说明要改什么、怎么回滚，等你确认后再执行。
+3. 每个脚本以 `RESULT: OK`、`WARN` 或 `FAILED` 结尾，助手看这一行决定往下做还是停下来告诉你。
 
-Claude Code 会自动发现 `.claude/skills/` 下的技能。想在别的目录里也能用，把 `.claude/skills/php85-sidecar` 复制到 `~/.claude/skills/` 下。
+仓库已经在服务器上时，也可以直接在仓库目录里启动助手，用自己的话告诉它要做什么。Claude Code 会自动发现 `.claude/skills/` 下的技能；想在别的目录里也能用，把 `.claude/skills/php85-sidecar` 复制到 `~/.claude/skills/` 下。
 
 下面各节是同一套步骤的人工版本，也是 AI 执行时的依据。
 
 ## 先演练一遍
 
-不想第一次就在生产服务器上做，可以在一台测试机上起一个演练环境。不要用跑着真实站点的服务器，也不要用已经部署了 sidecar 的服务器（`up` 会拒绝）。测试机需要：
+不想第一次就在生产服务器上做，可以在一台测试机上起一个演练环境。不要用跑着真实站点的服务器，也不要用已经部署了 sidecar 的服务器（机器上有带 php74 的老容器在运行，或者已经部署了 sidecar，`up` 都会拒绝）。测试机需要：
 
 - 有 Docker 和 compose 插件，以 root 执行。
 - 已经有 sidecar 镜像（`scripts/fetch-image.sh`，见「获取镜像」）。
@@ -143,8 +234,8 @@ tests/e2e.sh           # 完整测试，最后必须输出 RESULT: OK；结束�
 1. 用 `scripts/pool-from-php74.sh` 把一个 php74 格式的池转换成 8.5 的池。
 2. 起一个 CentOS 7 的 httpd 2.4.6 容器当老容器（和老容器同版本，`tests/e2e/httpd-el7`），vhost 和 php74 池文件用服务器上的写法。跑预检，再用 `scripts/deploy.sh` 部署 sidecar（写 `.env`、启动、`tests/smoke.sh`、检查连通）。
 3. 用和线上同一批脚本，按下面「把一个站点切到 8.5」的做法走一遍：lint 对比、建池、暂存和测试 vhost、换上 vhost（没有 `.inc` 时行为不变）、切换（PHP 到 8501，`gitpull.php` 仍在老池）、回滚（回到老池），最后是两个撤销脚本。sidecar 的 www 池（8500）在这里扮演老的 74NN 池。
-4. 验证 session、站点池参数、错误日志、池状态页，以及能否读取 php74 写入的 session。
-5. `scripts/fetch-image.sh`：由老容器的 httpd 扮演 Gitee 和 GitHub，用一个很小的镜像走五种情况：从分段合并并加载、镜像已经在时什么也不做、分段损坏时改走另一个源、`dist/` 里已有离线包、哪里都拿不到时失败。
+4. 验证 session、站点池参数、错误日志、池状态页（带站点名和不带站点名的 `site-status.sh`），以及能否读取 php74 写入的 session。开头还检查本文件的「快速开始」：排在最前面，四段提示词里没有要先改的占位内容。站点切到 8.5 之后还走一遍「升级镜像」：`.env` 没改时 `deploy.sh` 拒绝换镜像，改了 `IMAGE` 再部署则重建容器、站点仍然由 8.5 应答，再用同样的办法换回来。
+5. `scripts/fetch-image.sh`：由老容器的 httpd 扮演 Gitee 和 GitHub，用一个很小的镜像走五种情况：从分段合并并加载、镜像已经在时什么也不做（旁边已经部署了别的版本时，`next:` 一行说的是升级）、分段损坏时改走另一个源、`dist/` 里已有离线包、哪里都拿不到时失败。
 6. 端口 7411 → 8511 的转换和 8519 的发布；composer 以 sshuser 在站点目录里装一个包（经腾讯云镜像下载 zip；阿里云的 composer 镜像 2026 年已停更）、跑一个 script，文件属主是 1000:1000。这一步要能访问 mirrors.tencent.com。
 
 ## 部署到一台服务器
@@ -183,7 +274,7 @@ scripts/deploy.sh ghcr.io/huangsen365/php85-sidecar:<标签>           # 必须�
 | 3. 准备 vhost | `scripts/vhost-stage.sh <站点>` | 每台 | 无，只写到 `staging/` 和 `backup/` |
 | 4. 测试并换上 vhost | `scripts/vhost-test.sh <站点>`（每台），都通过后 `scripts/vhost-apply.sh <站点>` | 测试每台；vhost 在共用存储上时 apply 只做一次，否则每台 | vhost 多一行 include，没有 `.inc` 时不起作用；不重载 httpd |
 | 5. 切换 | `scripts/site-switch.sh on <站点>` | 要切的那一台 | 这台放 `.inc`，httpd 平滑重载，这个站点的 PHP 改走 8.5 |
-| 6. 验证 | `scripts/site-status.sh <站点>` 加上自己的业务测试 | 切了的那台 | 无，只读 |
+| 6. 验证 | `scripts/site-status.sh <站点>` 加上自己的业务测试；不带站点名时列出这台上哪些站点在 8.5 | 切了的那台 | 无，只读 |
 | 回滚 | `scripts/site-switch.sh off <站点>` | 要退的那一台 | 删掉 `.inc`，httpd 平滑重载，回到 php74 |
 | 撤销第 4 步 | `scripts/vhost-restore.sh <站点>` | 同 apply | vhost 换回 `backup/` 里的原文件；不重载 httpd |
 | 撤销第 2 步 | `scripts/pool-remove.sh <站点>` | 每台有 sidecar 的 | 池文件移到 `backup/`，sidecar 平滑重载 |
@@ -217,9 +308,11 @@ docker exec -it -u sshuser -w /var/www/<站点> php85-sidecar composer install -
 
 ## 升级镜像
 
-1. 在每台服务器上拿到新标签的镜像：`scripts/fetch-image.sh <新标签>`（见「获取镜像」；自己构建的话在构建机上 `./build.sh --save`，再加载到每台服务器）。
-2. 改 `.env` 里的 `IMAGE`，执行 `scripts/deploy.sh <新镜像>`（它会重建容器、跑冒烟测试、检查连通）。重建容器期间，8.5 上的站点会有几秒钟的 502，所以要像打系统补丁那样，通过负载均衡摘掉流量，一台一台做。
-3. 回滚：把 `IMAGE` 改回旧标签，再执行 `scripts/deploy.sh <旧镜像>`。
+1. 更新本仓库：是 git 克隆的就 `git pull`；不是的话重新执行「获取本仓库」里下载源码包的那条命令，覆盖仓库自己的文件（不要删目录，`.env`、`dist/`、`staging/`、`backup/` 不受影响）。更新后 `.env.example` 里 `IMAGE` 的标签就是最新一版。
+2. 看现状，只读：`scripts/site-status.sh` 显示这台的 sidecar 现在用哪个镜像、哪些站点已经在 8.5 上。
+3. 在每台服务器上拿到新标签的镜像：`scripts/fetch-image.sh`（见「获取镜像」；自己构建的话在构建机上 `./build.sh --save`，再加载到每台服务器）。这一步不影响正在运行的容器。
+4. 改 `.env` 里的 `IMAGE`，执行 `scripts/deploy.sh <新镜像>`（它会重建容器、跑冒烟测试、检查连通）。重建容器期间，8.5 上的站点的 PHP 页面会有几秒钟报错（503，或者连接直接断开；演练环境里量到的是两三秒），所以要像打系统补丁那样，通过负载均衡摘掉流量，一台一台做。
+5. 回滚：把 `IMAGE` 改回旧标签，再执行 `scripts/deploy.sh <旧镜像>`。旧镜像还在这台机器上，不用重新下载。稳定之后，旧镜像（`docker rmi <旧镜像>`）和 `dist/` 里旧的离线包可以删。
 
 ## 与 php74 的差异，切换前要知道
 

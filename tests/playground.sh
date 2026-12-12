@@ -31,6 +31,10 @@ up)
     if [[ -e .env ]] || docker ps -a --format '{{.Names}}' | grep -qx php85-sidecar; then
         fail "this directory has a .env, or a container php85-sidecar exists: a sidecar is deployed from here, and a rehearsal does not belong on such a host. (Left by an earlier rehearsal? $0 down removes it.)"
     fi
+    # Nor on a server that runs a real old container (one with Remi's php74): a rehearsal is for a test host.
+    real=$(for c in $(docker ps --format '{{.Names}}'); do
+        if docker exec "$c" test -d /etc/opt/remi/php74 < /dev/null 2> /dev/null; then echo "$c"; fi; done | tr '\n' ' ')
+    [[ -z $real ]] || fail "a container with Remi's php74 runs on this host (${real% }): this looks like a real server, and a rehearsal belongs on a test host. On this server go by the README from 部署到一台服务器."
     if docker image inspect $HTTPD_IMAGE > /dev/null 2>&1; then
         built="already on this host"
     else

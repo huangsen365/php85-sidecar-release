@@ -232,14 +232,17 @@ jobs:
             echo
             echo "## 镜像"
             echo
+            echo "- 在仓库目录里执行 \`scripts/fetch-image.sh $TAG\`：它自己找能通的源（国内先走 Gitee 镜像），校验后加载"
+            echo "- 国内镜像：https://gitee.com/yunbiyun/php85-sidecar-release/releases （发布后由维护者同步，可能晚一点）"
             echo "- 镜像仓库：\`$IMAGE:$TAG\`"
-            echo "- 离线包：下方的 \`$file\` 和 \`.sha256\`，给拉不到 ghcr.io 的服务器用"
+            echo "- 离线包：下方的 \`$file\` 和 \`.sha256\`"
             echo "  - sha256：\`$sum\`"
-            echo "  - 加载：\`sha256sum -c $file.sha256 && gunzip -c $file | docker load\`"
+            echo "  - 手工加载：\`sha256sum -c $file.sha256 && gunzip -c $file | docker load\`"
             echo
             echo "## 升级"
             echo
-            echo "已经在用旧镜像的服务器，按 README「升级镜像」操作：一台一台来，先摘掉流量。"
+            echo "已经在用旧镜像的服务器：把 README「快速开始」里「升级到最新的镜像」那段提示词复制给你的 AI 助手，"
+            echo "或者按 README「升级镜像」手工操作。一台一台来，先摘掉流量。"
             if [[ -n $PREVIOUS ]]; then
               echo
               echo "脚本和文档相对上一版的变化：https://github.com/$GITHUB_REPOSITORY/compare/$PREVIOUS...v$TAG"

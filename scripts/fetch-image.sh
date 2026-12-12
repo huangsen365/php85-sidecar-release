@@ -13,6 +13,7 @@
 #                                                  to dist/ there, then run scripts/fetch-image.sh [tag] there)
 # SOURCES="github ghcr" tries only those, in that order (default: "gitee github ghcr").
 set -uo pipefail
+exec 2>&1      # one stream: a captured run keeps each note under the "trying ..." line it belongs to
 cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; echo "RESULT: FAILED"; exit 1; }
 REPO_IMAGE=${REPO_IMAGE:-ghcr.io/huangsen365/php85-sidecar}
@@ -35,6 +36,10 @@ done
 image=$REPO_IMAGE:$tag
 file=php85-sidecar_$tag.tar.gz
 next="next: scripts/deploy.sh $image      (rehearsing on a test host: tests/playground.sh up first)"
+# A sidecar is deployed here from another release: then this is an upgrade, and deploy.sh alone would refuse.
+has=$(sed -n 's/^IMAGE=//p' "${ENV_FILE:-.env}" 2> /dev/null | head -1)
+[[ -z $has || ${has##*:} == "$tag" ]] \
+    || next="next: this is an upgrade (.env on this host says IMAGE=$has). Set IMAGE=$image in .env, then scripts/deploy.sh $image      (sites on PHP 8.5 here stop for a few seconds: README 升级镜像)"
 
 if [[ $only_download == 0 ]]; then
     command -v docker > /dev/null || fail "no docker command on this host (to download only: $0 --download $tag)"
@@ -69,7 +74,7 @@ get() {
     code=$(curl -sS -L --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 60 --retry 1 \
         -o "$out.tmp" -w '%{http_code}' "$url" 2> "$DIST/.fetch-image.err"); rc=$?
     if [[ $rc != 0 ]]; then
-        echo "    $2: $(tail -1 "$DIST/.fetch-image.err" | cut -c1-200)" >&2
+        echo "    ${from:+$from: }$2: $(tail -1 "$DIST/.fetch-image.err" | cut -c1-200)" >&2
         rm -f "$out.tmp" "$DIST/.fetch-image.err"
         return 1
     fi
@@ -77,7 +82,7 @@ get() {
     case $code in
         200) mv -f "$out.tmp" "$out"; echo "    got $2 ($(size "$out"))"; return 0 ;;
         404) rm -f "$out.tmp"; return 4 ;;
-        *) rm -f "$out.tmp"; echo "    $2: the server answered $code" >&2; return 1 ;;
+        *) rm -f "$out.tmp"; echo "    ${from:+$from: }$2: the server answered $code" >&2; return 1 ;;
     esac
 }
 
@@ -85,7 +90,8 @@ get() {
 # size of a file carries the tarball as .part-00, .part-01, ... instead: they are taken until one is missing.
 from_release() {
     local name=$1 base=$2/download/v$tag n=0 rc part
-    echo "trying $name: $base"
+    from=$name      # get() names it in a failure's line
+    echo "trying $name: $base      (a few minutes, without progress lines)"
     clear_files
     get "$base/$file.sha256" "$file.sha256"; rc=$?
     [[ $rc == 4 ]] && echo "    $name has no release v$tag (no $file.sha256 there)" >&2

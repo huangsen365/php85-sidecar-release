@@ -8,6 +8,10 @@ description: 在跑着 CentOS 7 老容器（Apache httpd + Remi php74 的 php-fp
 你在帮用户操作服务器。目标是让站点改用 PHP 8.5，同时线上不出事、随时退得回去。原理和设计在仓库的
 `README.md`，开始前读一遍「适用环境」「设计」「与 php74 的差异」。
 
+用户可能是把 README「快速开始」里的一段提示词贴给你的。提示词只说了仓库在哪、要做哪件事；怎么做以本文为准：
+部署并切站点走「流程」的 1 到 4，回滚走第 5 节，升级镜像走第 6 节，演练走最后一节。提示词里说「由我来选」的
+地方，一定先把选项列给用户，等用户选。
+
 ## 规则
 
 1. **先只读，后改动。** 预检、lint、状态查询可以直接做。下面标了「改动」的步骤，先告诉用户：要改什么、影响哪些
@@ -25,7 +29,9 @@ description: 在跑着 CentOS 7 老容器（Apache httpd + Remi php74 的 php-fp
 **演练环境例外：** 在 `tests/playground.sh` 起的演练环境里（老容器叫 `php85-playground-old`），没有真实站点，规则 1
 的逐步同意可以省掉：开始前向用户确认一次「这是演练环境，我连续做完」即可；用户自己已经说了这是演练、让你连续做，
 就算确认过了，不用再问。下面「开始之前问清楚」的问题在演练里也不用问（站点是 `test.local`，只有这一台）。取镜像和
-`tests/playground.sh up` / `down` 也在这个例外里。其余规则照旧，尤其是规则 3。
+`tests/playground.sh up` / `down` 也在这个例外里。其余规则照旧，尤其是规则 3。用户没说这是演练、你做到一半才看出来
+（老容器叫 `php85-playground-old`，站点是 `test.local`）时，把看到的告诉用户，仍然照用户给你的要求一步一步问，不要
+自己套用这个例外。
 
 ## 开始之前问清楚
 
@@ -76,12 +82,14 @@ scripts/fetch-image.sh            # 本仓库这一版的镜像；要别的版�
 - **不要自己先 `docker pull`。** 国内的服务器多半连不上 ghcr.io，只会白等。脚本按这个顺序找，哪条通用哪条：`dist/`
   里已有的离线包 → Gitee 镜像的离线包（国内最快；在那里分成几段，脚本自己合并）→ GitHub Release 的离线包 →
   `docker pull`。下载的包和发行版的 sha256 一致才加载。
+- 下载要几分钟（约 200 MB，中间没有进度输出）：执行这条命令时把你自己的命令超时放到 15 分钟以上。还是被你的工具
+  中断了，就原样再执行一次，它会重新来过；镜像已经加载好的话它会直接认出来。
 - 输出里某一条路超时或报错是正常的，脚本会自己换下一条：不要重试，不要处理，只看结尾的 `RESULT`。向用户汇报时说明
   最后用的是哪条路（`…is on this host, from Gitee` / `from GitHub` 那一行）。
 - `RESULT: OK`：它会说镜像是从哪条路来的，并在 `next:` 一行给出下一步要用的完整镜像名
   `ghcr.io/huangsen365/php85-sidecar:<标签>`。这只是镜像的名字，离线包加载出来的也叫这个，后面统一用它（离线包
   还会多加载出一个不带前缀的 `php85-sidecar:<标签>`，是同一个镜像，不用它）。`next:` 那行说的是真实部署的下一步；
-  演练时下一步是 `tests/playground.sh up`。
+  演练时下一步是 `tests/playground.sh up`；这台已经部署过另一个版本时，它说的是升级（第 6 节 d）。
 - `RESULT: FAILED`：这台服务器哪条路都不通，多半是不能访问外网。不要跳过校验，不要用别处来的镜像。改成在一台能上网
   的机器上下载再传过去（你通过 SSH 操作时，你所在的机器通常就可以）：
 
@@ -104,7 +112,8 @@ scripts/fetch-image.sh            # 本仓库这一版的镜像；要别的版�
 scripts/deploy.sh ghcr.io/huangsen365/php85-sidecar:<标签>
 ```
 
-- 它会再跑一遍预检、写 `.env`、建目录、启动容器、跑冒烟测试、检查老容器连得到 sidecar。必须以 `RESULT: OK` 结束。
+- 第一次部署（还没有 `.env`）时它先再跑一遍预检、写 `.env`；然后建目录、启动容器、跑冒烟测试、检查老容器连得到
+  sidecar。必须以 `RESULT: OK` 结束。
 - 已经有 `.env` 时它原样使用，不会覆盖。提示「using the existing」时，先确认这个 `.env` 是这台机器的
   （`OLD_CONTAINER` 是这台的老容器），不是从别处拷来的或演练留下的。只看这一行，不要把整个 `.env` 打印出来：
   `grep '^OLD_CONTAINER=' .env`。
@@ -150,18 +159,84 @@ c 和 d 不需要用户同意，可以连着做。
 ### 5. 回滚（改动：这个站点在这台上回到 php74）
 
 ```bash
-scripts/site-switch.sh off <站点>
+scripts/site-status.sh                  # 只读：这台上哪些站点在 8.5。用户没说切回哪个站点时，列给用户选
+scripts/site-switch.sh off <站点>       # 改动：删掉这台的 .inc，平滑重载 httpd
+scripts/site-status.sh <站点>           # 只读：第一行应该是 is on php74 on this host
 ```
 
-出现用户不能接受的问题时，先回滚、再排查。这一条就够了：池文件和 vhost 里那一行留着不起作用。
+出现用户不能接受的问题时，先回滚、再排查。`site-switch.sh off` 这一条就够了：池文件和 vhost 里那一行留着不起作用。
+多台服务器时，每台切过的都要做一遍。服务器上的仓库比较旧、`scripts/site-status.sh` 不带站点名会报用法错误时，
+站点名让用户告诉你，不要为了回滚先去更新仓库。
 
 用户要求连准备工作也撤掉时，按这个顺序，每条都是改动：所有服务器上先 `site-switch.sh off`，再
 `scripts/vhost-restore.sh <站点>`，最后 `scripts/pool-remove.sh <站点>`。站点还切着的服务器上后两个脚本会拒绝执行。
 
 ### 6. 升级镜像（改动：这台上已经切到 8.5 的站点会中断几秒）
 
-摘掉这台的流量，拿到新镜像（同第 2 步：`scripts/fetch-image.sh <新标签>`），把 `.env` 里的 `IMAGE` 改成新标签，然后
-`scripts/deploy.sh ghcr.io/huangsen365/php85-sidecar:<新标签>`。回滚是把 `IMAGE` 改回旧标签再执行一次。一台一台做。
+a 到 c 不影响正在运行的容器和站点，可以直接做（做之前告诉用户一声）；d 是改动。「开始之前问清楚」里这一节只用得上
+前两条（哪台服务器、有几台和流量怎么摘），站点和代码目录不用问。
+
+**a. 更新本仓库。** 新版本的标签和脚本都在仓库里，所以先更新仓库。不要删目录：`.env`、`dist/`、`staging/`、
+`backup/` 都在里面，更新不会动它们。
+
+仓库是 git 克隆的（`ls -d .git` 有结果）：`git pull`。不是的话，重新下载源码包，覆盖仓库自己的文件（两种办法只做
+一种）：
+
+```bash
+cd /root/php85-sidecar
+curl -fsSL -o /tmp/php85-sidecar-src.tar.gz \
+    https://gitee.com/yunbiyun/php85-sidecar-release/repository/archive/main.tar.gz \
+  && tar -tzf /tmp/php85-sidecar-src.tar.gz > /dev/null \
+  && tar -xzf /tmp/php85-sidecar-src.tar.gz --strip-components=1 -C /root/php85-sidecar \
+  && echo "repository updated: $(grep '^IMAGE=' .env.example)"
+```
+
+- 最后一行是 `repository updated: IMAGE=…` 才算更新成功。先下载成文件、检查过再解开，下载断了不会留下半新半旧的
+  仓库；没有这一行就停下，把报错告诉用户。
+- Gitee 取不到时把地址换成 `https://github.com/huangsen365/php85-sidecar-release/archive/main.tar.gz`。记下是从哪边
+  更新的：Gitee 镜像在 GitHub 发布之后才同步，可能晚一些。
+- 覆盖不会删掉新版本里已经去掉的文件，留着不影响使用。
+
+**b. 看现状（只读），告诉用户。**
+
+```bash
+scripts/site-status.sh                  # 第一行：sidecar 现在运行的镜像。后面：哪些站点在 8.5 上（升级时中断几秒的就是它们）
+grep '^IMAGE=' .env.example             # 最新一版的镜像名（仓库更新后）
+```
+
+- 「现在用的镜像」是容器正在运行的那个（第一行 `runs the image` 后面）。把它记下来，回滚（f）要用。
+- 比的是冒号后面的标签（`8.5.13-20261122` 这样的）。标签相同就是已经最新：告诉用户，到此为止。镜像名前面有没有
+  `ghcr.io/huangsen365/` 不算差别。
+- 第一行下面出现 `the two differ`（容器运行的镜像和 `.env` 里写的不一样）时，先把这件事告诉用户，问清楚再继续。
+- 告诉用户「最新一版」是从 Gitee 还是从 GitHub 看到的。
+- 不是最新、要往下做时，对每个在 8.5 上的站点先执行一次 `scripts/site-status.sh <站点>`，记下错误日志的最后一行：
+  升级后（e）拿它来分清哪些报错是新的。
+
+**c. 取新镜像。** `scripts/fetch-image.sh`（同第 2 步；不带参数取的就是 `.env.example` 里那一版）。记下结尾
+`next` 行里的完整镜像名；那一行也写着 d 要做的两件事。
+
+**d. 换镜像（改动）。** 先问用户这台的流量摘掉了没有，并说明：重建容器的几秒钟里，b 里列出的在 8.5 上的站点
+的 PHP 页面会报错（503，或者连接直接断开；演练环境里量到的是两三秒）；回滚办法是下面的 f。流量已经摘掉，或者用户明确说不摘、直接做，才往下：
+
+```bash
+sed -i 's|^IMAGE=.*|IMAGE=<c 里的完整镜像名>|' .env      # 只改这一行；不要把 .env 打印出来
+scripts/deploy.sh <c 里的完整镜像名>                      # 重建容器、冒烟测试、检查连通；必须 RESULT: OK
+```
+
+`deploy.sh` 会说 `using the existing .env`：升级时这是对的（`.env` 就是这台自己的），不用再做第 3 步里的那个确认。
+
+**e. 验证（只读）。** `scripts/site-status.sh` 第一行应该是新镜像。对 b 里每个在 8.5 上的站点：
+`scripts/site-status.sh <站点>`（池在应答；错误日志里没有比 b 里记下的更新的报错），再像第 4 步 g.1 那样经 httpd
+请求一次页面（演练环境里是 `tests/playground.sh status`，`memory_limit` 应该是 512M），并请用户测一下业务。通过后再
+放回流量。`accepted conn` 随新容器从头计数，数字变小是正常的。
+
+**f. 回滚（改动）。** 把 d 的两条命令里的镜像名换回 b 里记下的旧镜像，再执行一次。旧镜像还在这台机器上，不用下载。
+
+多台服务器一台一台做：每台都从 a 开始（仓库和镜像都是每台各一份）。你直接运行在其中一台上、连不到下一台时，
+请用户在下一台上把同一段提示词再贴一次。
+
+升级后这台多出一个镜像（约 600 MB）和 `dist/` 里的一份离线包（约 200 MB）。旧的先留着以备回滚；汇报时告诉用户
+它们还在，稳定之后要不要删（`docker rmi <旧镜像>`、`rm dist/php85-sidecar_<旧标签>.tar.gz*`）由用户定。
 
 ### 7. Composer
 
@@ -188,7 +263,8 @@ docker exec -it -u sshuser -w /var/www/<站点目录> php85-sidecar composer ins
 ## 汇报
 
 每完成一步，用几句话告诉用户：在哪台服务器上做了什么、检查结果是什么、怎么撤销、下一步是什么。整件事做完后
-列出：哪些站点在哪些服务器上已经是 8.5、还没做的服务器、留下的备份位置（`backup/`、`staging/`）。
+列出：哪些站点在哪些服务器上已经是 8.5、还没做的服务器、留下的备份位置（`backup/`、`staging/`）；升级过镜像的，
+还有留在机器上的旧镜像和 `dist/` 里的离线包。
 
 ## 演练
 
@@ -199,7 +275,7 @@ docker exec -it -u sshuser -w /var/www/<站点目录> php85-sidecar composer ins
 scripts/fetch-image.sh          # 测试机上还没有镜像时（同第 2 步）
 tests/playground.sh up          # 打印老容器名、站点、镜像名、验证用的 curl 命令
                                 # 机器上有几个版本的镜像时指定一个：tests/playground.sh up <fetch-image 的 next: 行里的镜像名>
-# 然后做上面的 1、3、4、5：站点名 test.local，代码目录 test.local/public
+# 然后做上面的 1、3、4、5（要演练升级镜像，再做 6）：站点名 test.local，代码目录 test.local/public
 tests/playground.sh status      # 站点地址和它现在的应答
 tests/playground.sh down        # 清掉演练环境、演练部署的 sidecar、.env、staging/、backup/、日志
 ```

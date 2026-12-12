@@ -14,6 +14,7 @@ P=php85-e2e
 IMAGE=${1:-$(docker images php85-sidecar --format '{{.Repository}}:{{.Tag}}' | head -1)}
 BIND_IP=$(docker network inspect bridge -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 -F .)
 FETCH_IMAGE=php85-e2e-fetch FETCH_TAG=9.9.9-20000101      # a tiny image that plays a release for scripts/fetch-image.sh
+UPGRADE_IMAGE=php85-e2e-upgrade:9.9.9-20000101            # another name of the image under test: plays the next release
 fails=0
 ok()  { echo "OK    $*"; }
 bad() { echo "FAIL  $*"; fails=$((fails + 1)); }
@@ -24,11 +25,19 @@ if docker ps -a --format '{{.Names}}' | grep -qx php85-sidecar; then
 fi
 [[ -n $IMAGE ]] || { echo "no php85-sidecar image; run ./build.sh first" >&2; exit 2; }
 
+# The README opens with the quick start: prompts to copy for an AI assistant, with nothing in them to edit first.
+qs=$(awk '/^## 快速开始/{f=1; next} /^## /{f=0} f' README.md)
+[[ $(grep -m1 '^## ' README.md) == "## 快速开始" && $(grep -c '^```text$' <<<"$qs") == 4 ]] && ! grep -qE 'example\.com|<[^>]*>' <<<"$qs" \
+    && [[ $(grep -c 'SKILL.md' <<<"$qs") -ge 4 ]] \
+    && ok "README: the quick start comes first, with 4 prompts to copy and no placeholder or example name in them" \
+    || bad "README: the quick start is not the first section, or its prompts changed shape"
+
 tmp=$(mktemp -d /tmp/$P.XXXXXX)
 cleanup() {
     docker rmi $FETCH_IMAGE:$FETCH_TAG >/dev/null 2>&1
     docker rm -f $P-httpd >/dev/null 2>&1
     docker compose -p $P --env-file "$tmp/.env" down >/dev/null 2>&1
+    docker rmi $UPGRADE_IMAGE >/dev/null 2>&1
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -114,11 +123,13 @@ if docker build -q -t $FETCH_IMAGE:$FETCH_TAG "$tmp/fetch-ctx" >/dev/null 2>&1; 
     printf x >> "$rel/damaged/download/v$FETCH_TAG/$ff.part-01"
     fetch() { env REPO_IMAGE=$FETCH_IMAGE DIST="$tmp/dist" SOURCES="gitee github" CONNECT_TIMEOUT=5 "$@" scripts/fetch-image.sh $FETCH_TAG 2>&1; }
     there() { docker image inspect $FETCH_IMAGE:$FETCH_TAG >/dev/null 2>&1; }
-    o=$(fetch GITEE_RELEASES="http://$web/rel/parts" GITHUB_RELEASES="http://$web/rel/none"); rc=$?
+    o=$(fetch GITEE_RELEASES="http://$web/rel/parts" GITHUB_RELEASES="http://$web/rel/none" ENV_FILE="$tmp/none"); rc=$?
     [[ $rc == 0 ]] && grep -q "is on this host, from Gitee" <<<"$o" && [[ $(tail -1 <<<"$o") == "RESULT: OK" ]] && there \
+        && grep -q "^next: scripts/deploy.sh $FETCH_IMAGE:$FETCH_TAG " <<<"$o" \
         && ok "fetch-image: two parts from the first host joined, checked and loaded" || bad "fetch-image from parts (exit $rc): $(brief "$o")"
-    o=$(fetch GITEE_RELEASES="http://$web/rel/none" GITHUB_RELEASES="http://$web/rel/none"); rc=$?
-    [[ $rc == 0 ]] && grep -q 'is on this host already' <<<"$o" && ok "fetch-image again: the image is there, nothing asked for" \
+    o=$(fetch GITEE_RELEASES="http://$web/rel/none" GITHUB_RELEASES="http://$web/rel/none" ENV_FILE="$tmp/.env"); rc=$?
+    [[ $rc == 0 ]] && grep -q 'is on this host already' <<<"$o" && grep -q "^next: this is an upgrade (.env on this host says IMAGE=$IMAGE)" <<<"$o" \
+        && ok "fetch-image again: the image is there, nothing asked for; next to a sidecar of another release it says upgrade" \
         || bad "fetch-image again (exit $rc): $(brief "$o")"
     docker rmi $FETCH_IMAGE:$FETCH_TAG >/dev/null; rm -rf "$tmp/dist"
     o=$(fetch GITEE_RELEASES="http://$web/rel/damaged" GITHUB_RELEASES="http://$web/rel/whole"); rc=$?
@@ -238,11 +249,43 @@ o=$(run scripts/site-status.sh test.local); rc=$?
     && [[ $(sed -nE 's/^ *accepted conn: *([0-9]+)/\1/p' <<<"$o") -ge 4 ]] \
     && ok "site-status: $(grep -E 'pool:|accepted conn:' <<<"$o" | tr -s ' ' | tr '\n' ' ')" || bad "site-status: $(brief "$o")"
 
+o=$(run scripts/site-status.sh); rc=$?
+[[ $rc == 0 ]] && grep -q "the sidecar $P runs the image $IMAGE; .env says IMAGE=$IMAGE" <<<"$o" && grep -qE '^ +test\.local +PHP 8\.5' <<<"$o" \
+    && ok "site-status without a site: the running image, and test.local on PHP 8.5 here" || bad "site-status overview: $(brief "$o") $(grep test.local <<<"$o")"
+
+# The upgrade of the image (README: 升级镜像) with the site switched: IMAGE changed in .env, then deploy again. The
+# container must be made anew from the other image and the site answer from its 8.5 pool again; and the way back.
+upgraded() {      # $1 = the image that must run now
+    local o rc a=
+    o=$(dep "$1" $P-httpd); rc=$?
+    for _ in $(seq 20); do a=$(mem index.php); [[ $a == 512M ]] && break; sleep 0.5; done
+    [[ $rc == 0 && $a == 512M && $(docker inspect -f '{{.Config.Image}}' $P 2>/dev/null) == "$1" ]] \
+        && grep -q '1 site(s) switched to PHP 8.5 here' <<<"$o" && return 0
+    echo "exit $rc, index.php=$a, $(brief "$o")"; return 1
+}
+if docker tag "$IMAGE" $UPGRADE_IMAGE; then
+    o=$(dep $UPGRADE_IMAGE $P-httpd); rc=$?
+    [[ $rc == 1 ]] && grep -q "that file says IMAGE=$IMAGE" <<<"$o" && [[ $(docker inspect -f '{{.Config.Image}}' $P) == "$IMAGE" ]] \
+        && ok "upgrade: deploy refuses another image while .env still names the old one, the container is untouched" \
+        || bad "deploy with another image than .env's: exit $rc, $(brief "$o")"
+    sed -i "s|^IMAGE=.*|IMAGE=$UPGRADE_IMAGE|" "$tmp/.env"
+    o=$(upgraded $UPGRADE_IMAGE) && ok "upgrade: IMAGE changed in .env, deploy made the container anew, the switched site answers from 8.5" \
+        || bad "upgrade: $o"
+    sed -i "s|^IMAGE=.*|IMAGE=$IMAGE|" "$tmp/.env"
+    o=$(upgraded "$IMAGE") && ok "upgrade undone the same way: the first image runs again, the site still on 8.5" || bad "upgrade undone: $o"
+    docker rmi $UPGRADE_IMAGE >/dev/null 2>&1
+else
+    bad "upgrade: could not give the image a second name"
+fi
+
 o=$(run scripts/site-switch.sh off test.local); rc=$?
 a=$(mem index.php)
 [[ $rc == 0 && $a == 128M ]] && ok "rollback: site-switch off, index.php back on the old pool" || bad "rollback: index.php=$a, $(brief "$o")"
 o=$(run scripts/site-status.sh test.local)
 grep -q 'test.local is on php74 on this host' <<<"$o" && ok "site-status after the rollback: on php74" || bad "site-status after rollback: $(brief "$o")"
+o=$(run scripts/site-status.sh)
+grep -qE '^ +test\.local +php74 \(the pool is ready' <<<"$o" && ok "site-status without a site after the rollback: test.local on php74, its pool ready" \
+    || bad "site-status overview after rollback: $(grep test.local <<<"$o")"
 
 # The two undo scripts: the vhost and the pool as they were before.
 o=$(run scripts/vhost-restore.sh test.local); rc=$?
