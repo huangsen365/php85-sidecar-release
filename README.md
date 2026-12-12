@@ -335,9 +335,13 @@ docker exec -it -u sshuser -w /var/www/<站点> php85-sidecar composer install -
 
 这些步骤会改动生产服务器上的 Apache 配置，并让线上站点换一个 PHP 版本运行。请先在摘掉流量的一台服务器上验证，保留备份，并确认回滚办法可用。本项目按 Apache License 2.0 以「现状」提供，不附带任何担保，使用后果由使用者自行承担。
 
-## 反馈
+## 反馈与联系作者
 
 问题和建议请提到 GitHub 仓库的 Issues：<https://github.com/huangsen365/php85-sidecar-release/issues>（Gitee 镜像不开 Issues，免得分两处）。请不要在里面贴域名、IP、密码等敏感信息。
+
+也可以直接联系项目作者本人：用微信或企业微信扫下面的二维码，添加时请注明 php85-sidecar。
+
+![项目作者的企业微信二维码](docs/contact-wecom.png)
 
 ## 许可证
 
