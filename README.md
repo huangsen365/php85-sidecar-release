@@ -6,6 +6,23 @@
 - 哪台服务器的老容器 `conf.d`（每台自己的）里放了这个站点的 `.inc`，哪台就把这个站点的 PHP 交给 8.5；删掉它再 graceful 就是回滚。所以可以一台一台切。
 - 文中的 web001/002 是服务器的示例名（两台，共用一个 NAS），www.example.com 是站点的示例名。已用在两组这样的服务器上：一组把老站点从 php74 切到 8.5；另一组直接上只跑 8.5 的新站点，老容器端口从 7411 起。
 
+## 获取本仓库
+
+本仓库有两个地址，内容相同。国内的服务器先用 Gitee 镜像（从国内连 GitHub 常常很慢或超时），连不上再换 GitHub。下面的办法取一种：
+
+```bash
+git clone https://gitee.com/yunbiyun/php85-sidecar-release.git /root/php85-sidecar       # Gitee 镜像（国内）
+git clone https://github.com/huangsen365/php85-sidecar-release.git /root/php85-sidecar   # GitHub（主仓库）
+# 服务器上没有 git：下载源码包解开。第一条是 Gitee 的，第二条是 GitHub 的
+mkdir -p /root/php85-sidecar && curl -fsSL https://gitee.com/yunbiyun/php85-sidecar-release/repository/archive/main.tar.gz \
+    | tar -xz --strip-components=1 -C /root/php85-sidecar
+mkdir -p /root/php85-sidecar && curl -fsSL https://github.com/huangsen365/php85-sidecar-release/archive/refs/heads/main.tar.gz \
+    | tar -xz --strip-components=1 -C /root/php85-sidecar
+ls /root/php85-sidecar/scripts/deploy.sh      # 看得到这个文件，就是取到了
+```
+
+Gitee 镜像在 GitHub 发布之后由维护者同步，新版本可能晚一点出现。下文的命令都在仓库目录里执行。
+
 ## 适用环境
 
 这个工具是为下面这种环境做的。拿不准就先跑预检，它只读，不改任何东西：
@@ -27,24 +44,47 @@ scripts/preflight.sh      # 结尾是 RESULT: OK 或 WARN 才往下做；FAILED 
 
 ## 获取镜像
 
-每个发行版都提供同一个镜像的两种形式，标签是 `<PHP 版本>-<构建日期>`：
+镜像的标签是 `<PHP 版本>-<构建日期>`。在仓库目录里执行，结尾是 `RESULT: OK` 就有镜像了：
 
 ```bash
-# 1. 服务器能访问 ghcr.io
-docker pull ghcr.io/huangsen365/php85-sidecar:<标签>
-# 2. 访问不了：从 Release 页面下载离线包和校验文件，传到服务器上
+scripts/fetch-image.sh             # 本仓库这一版的镜像（标签就是 .env.example 里 IMAGE 的那个）
+scripts/fetch-image.sh <标签>      # 指定版本
+```
+
+它按下面的顺序找，哪条路通就用哪条，并说明用的是哪条。某一条超时或失败时它自己换下一条，输出里那一行报错不用处理，只看结尾。下载来的离线包要和发行版的 sha256 一致才会加载：
+
+1. `dist/` 目录里已经放好的离线包。
+2. Gitee 镜像的离线包：<https://gitee.com/yunbiyun/php85-sidecar-release/releases>。国内的服务器走这条。Gitee 的附件单个不能超过 100 MB，离线包在那里分成 `.part-00`、`.part-01` 几段，脚本会自己合并。
+3. GitHub Release 的离线包：<https://github.com/huangsen365/php85-sidecar-release/releases>。
+4. `docker pull ghcr.io/huangsen365/php85-sidecar:<标签>`。国内的服务器通常连不上 ghcr.io，所以排在最后，拉不到不影响前面几条。
+
+服务器不能访问外网时，在一台能上网的机器上下载，再拷过去：
+
+```bash
+scripts/fetch-image.sh --download <标签>     # 只下载和校验，不需要 docker，文件在 dist/ 里
+# 把 dist/ 里这一版的文件拷到服务器上本仓库的 dist/ 目录，然后在服务器上执行
+scripts/fetch-image.sh <标签>
+```
+
+不用脚本也可以：从上面任一个 Release 页面下载 `php85-sidecar_<标签>.tar.gz` 和它的 `.sha256`（在 Gitee 上是各个 `.part-NN` 分段，要全部下载），传到服务器上：
+
+```bash
+cat php85-sidecar_<标签>.tar.gz.part-* > php85-sidecar_<标签>.tar.gz     # 只有 Gitee 的分段需要这一步
 sha256sum -c php85-sidecar_<标签>.tar.gz.sha256 && gunzip -c php85-sidecar_<标签>.tar.gz | docker load
 ```
 
-两种方式得到的镜像名相同，`.env` 里的 `IMAGE` 写 `ghcr.io/huangsen365/php85-sidecar:<标签>`。也可以自己构建，见「构建与测试」。
+- 几条路拿到的是同一个镜像，名字都是 `ghcr.io/huangsen365/php85-sidecar:<标签>`，`.env` 里的 `IMAGE` 就写它。这只是镜像的名字，用离线包加载的镜像不需要连 ghcr.io。离线包加载出来还多一个不带前缀的名字 `php85-sidecar:<标签>`，是同一个镜像，不用管它。
+- 最新的标签：`git pull` 更新本仓库后不带参数执行，取的就是最新一版；也可以在 Release 页面上看。
+- 只想用境外的源：`SOURCES="github ghcr" scripts/fetch-image.sh`。
+- 也可以自己构建，见「构建与测试」。
 
 ## 交给 AI 来做
 
 仓库里带了给 AI 助手的操作说明。Claude Code、Codex 这类能在终端里执行命令的助手都可以用：
 
-1. 在目标服务器上（或者一台能 SSH 到它的机器上）克隆本仓库，在仓库目录里启动 AI 助手。
+1. 在目标服务器上（或者一台能 SSH 到它的机器上）克隆本仓库（见「获取本仓库」，国内用 Gitee 的地址），在仓库目录里启动 AI 助手。
 2. 告诉它要做什么，例如：「按这个仓库的说明，先预检这台服务器，再部署 PHP 8.5 sidecar，然后把 www.example.com 切到 8.5」。
-3. 它先读 `AGENTS.md`，再按 `.claude/skills/php85-sidecar/SKILL.md` 一步步做：先做只读的预检；每个会改动服务器的步骤都先说明要改什么、怎么回滚，等你确认后再执行。
+3. 它先读 `AGENTS.md`，再按 `.claude/skills/php85-sidecar/SKILL.md` 一步步做：先做只读的预检；镜像用 `scripts/fetch-image.sh` 取（先走 Gitee）；每个会改动服务器的步骤都先说明要改什么、怎么回滚，等你确认后再执行。
 
 Claude Code 会自动发现 `.claude/skills/` 下的技能。想在别的目录里也能用，把 `.claude/skills/php85-sidecar` 复制到 `~/.claude/skills/` 下。
 
@@ -52,14 +92,21 @@ Claude Code 会自动发现 `.claude/skills/` 下的技能。想在别的目录�
 
 ## 先演练一遍
 
-不想第一次就在生产服务器上做，可以在一台测试机上起一个演练环境。不要用跑着真实站点的服务器。测试机需要有 Docker、已经有 sidecar 镜像（见「获取镜像」），并且能联网构建一次演练用的老容器（要拉 `centos:7` 镜像，并从 mirrors.aliyun.com 装 httpd）。
+不想第一次就在生产服务器上做，可以在一台测试机上起一个演练环境。不要用跑着真实站点的服务器，也不要用已经部署了 sidecar 的服务器（`up` 会拒绝）。测试机需要：
+
+- 有 Docker 和 compose 插件，以 root 执行。
+- 已经有 sidecar 镜像（`scripts/fetch-image.sh`，见「获取镜像」）。
+- 能联网构建一次演练用的老容器：从 Docker Hub 拉 `centos:7` 镜像，并从 mirrors.aliyun.com 装 httpd。国内的机器多半连不上 Docker Hub：先给 docker 配好镜像加速，或者在一台有 `centos:7` 的机器上 `docker save centos:7` 传过来 `docker load`。拉不到时 `up` 会报构建失败，什么也不留下。
 
 ```bash
 tests/playground.sh up        # 起一个老容器形态的环境，里面有一个站点 test.local，并提示下一步
+                              # 默认用机器上最新的 sidecar 镜像；有几个版本时可以指定：tests/playground.sh up <镜像名>
 # 然后照「部署到一台服务器」和「把一个站点切到 8.5」做一遍：站点名 test.local，代码目录 test.local/public
 tests/playground.sh status    # 随时看站点地址和它现在的应答
 tests/playground.sh down      # 演练完清理：演练环境、演练时部署的 sidecar、.env、staging/、backup/、日志
 ```
+
+三个子命令和其他脚本一样，以 `RESULT: OK` 或 `RESULT: FAILED` 结尾。`down` 之后还留在机器上的：sidecar 镜像和 `dist/` 里的离线包（在这台机器上正式部署时用得着），演练用的老容器镜像 `php85-e2e-httpd:el7-2` 和它下面的 `centos:7`（下次演练不用再构建）。不想留就 `docker rmi <镜像名>`、`rm -rf dist`。
 
 演练环境和线上的三点不同：
 
@@ -97,17 +144,18 @@ tests/e2e.sh           # 完整测试，最后必须输出 RESULT: OK；结束�
 2. 起一个 CentOS 7 的 httpd 2.4.6 容器当老容器（和老容器同版本，`tests/e2e/httpd-el7`），vhost 和 php74 池文件用服务器上的写法。跑预检，再用 `scripts/deploy.sh` 部署 sidecar（写 `.env`、启动、`tests/smoke.sh`、检查连通）。
 3. 用和线上同一批脚本，按下面「把一个站点切到 8.5」的做法走一遍：lint 对比、建池、暂存和测试 vhost、换上 vhost（没有 `.inc` 时行为不变）、切换（PHP 到 8501，`gitpull.php` 仍在老池）、回滚（回到老池），最后是两个撤销脚本。sidecar 的 www 池（8500）在这里扮演老的 74NN 池。
 4. 验证 session、站点池参数、错误日志、池状态页，以及能否读取 php74 写入的 session。
-5. 端口 7411 → 8511 的转换和 8519 的发布；composer 以 sshuser 在站点目录里装一个包（经腾讯云镜像下载 zip；阿里云的 composer 镜像 2026 年已停更）、跑一个 script，文件属主是 1000:1000。这一步要能访问 mirrors.tencent.com。
+5. `scripts/fetch-image.sh`：由老容器的 httpd 扮演 Gitee 和 GitHub，用一个很小的镜像走五种情况：从分段合并并加载、镜像已经在时什么也不做、分段损坏时改走另一个源、`dist/` 里已有离线包、哪里都拿不到时失败。
+6. 端口 7411 → 8511 的转换和 8519 的发布；composer 以 sshuser 在站点目录里装一个包（经腾讯云镜像下载 zip；阿里云的 composer 镜像 2026 年已停更）、跑一个 script，文件属主是 1000:1000。这一步要能访问 mirrors.tencent.com。
 
 ## 部署到一台服务器
 
 多台服务器共用存储（NAS）时一台一台部署，例子里是先 web001 再 web002。站点按服务器切换，只有部署了 sidecar 的服务器才能放 `.inc`。
 
-把本仓库放到服务器的 `/root/php85-sidecar`，下面的命令都在这个目录里执行：
+把本仓库放到服务器的 `/root/php85-sidecar`（见「获取本仓库」），下面的命令都在这个目录里执行：
 
 ```bash
 scripts/preflight.sh                                                 # 只读预检；FAILED 就先不要往下做，WARN 逐条看
-# 镜像：docker pull 或加载离线包，见「获取镜像」
+scripts/fetch-image.sh                                               # 取镜像，见「获取镜像」；结尾会打印下一步要用的镜像名
 scripts/deploy.sh ghcr.io/huangsen365/php85-sidecar:<标签>           # 必须以 RESULT: OK 结束
 ```
 
@@ -169,7 +217,7 @@ docker exec -it -u sshuser -w /var/www/<站点> php85-sidecar composer install -
 
 ## 升级镜像
 
-1. 拿到新标签的镜像（`docker pull` 或离线包，见「获取镜像」；自己构建的话在构建机上 `./build.sh --save`），加载到每台服务器。
+1. 在每台服务器上拿到新标签的镜像：`scripts/fetch-image.sh <新标签>`（见「获取镜像」；自己构建的话在构建机上 `./build.sh --save`，再加载到每台服务器）。
 2. 改 `.env` 里的 `IMAGE`，执行 `scripts/deploy.sh <新镜像>`（它会重建容器、跑冒烟测试、检查连通）。重建容器期间，8.5 上的站点会有几秒钟的 502，所以要像打系统补丁那样，通过负载均衡摘掉流量，一台一台做。
 3. 回滚：把 `IMAGE` 改回旧标签，再执行 `scripts/deploy.sh <旧镜像>`。
 
@@ -183,10 +231,11 @@ docker exec -it -u sshuser -w /var/www/<站点> php85-sidecar composer install -
 
 ## 版本
 
-- 发行版的版本号就是镜像标签：`<PHP 版本>-<构建日期>`。每个发行版在 Release 页面写明 PHP 版本和变化。
+- 发行版的版本号就是镜像标签：`<PHP 版本>-<构建日期>`。每个发行版在 Release 页面写明 PHP 版本和变化（Gitee 和 GitHub 上各有一份，内容相同）。
 - 要拿到 PHP 的安全更新，就升级到新标签的镜像，做法见「升级镜像」。
 - 新发行版是自动构建的：软件仓库里出现新的 PHP 8.5 时，本仓库的工作流（`.github/workflows/release.yml`）会重新构建镜像、
-  跑完 `tests/e2e.sh`，经仓库所有者确认后发布。所以新版本通常在上游发布后一两天内出现。
+  跑完 `tests/e2e.sh`，经仓库所有者确认后发布。所以新版本通常在上游发布后一两天内出现在 GitHub，随后同步到 Gitee 镜像；
+  还没同步到时，`scripts/fetch-image.sh` 在 Gitee 上找不到这一版，会自己改走 GitHub。
 - 镜像里的软件来自 AlmaLinux 9、EPEL、Remi 的仓库和 getcomposer.org，各自遵循自己的许可证。
 
 ## 免责声明
@@ -195,7 +244,7 @@ docker exec -it -u sshuser -w /var/www/<站点> php85-sidecar composer install -
 
 ## 反馈
 
-问题和建议请提到本仓库的 Issues。请不要在里面贴域名、IP、密码等敏感信息。
+问题和建议请提到 GitHub 仓库的 Issues：<https://github.com/huangsen365/php85-sidecar-release/issues>（Gitee 镜像不开 Issues，免得分两处）。请不要在里面贴域名、IP、密码等敏感信息。
 
 ## 许可证
 

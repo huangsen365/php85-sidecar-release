@@ -14,7 +14,7 @@ fail() { echo "$*" >&2; echo "RESULT: FAILED"; exit 1; }
 image=${1:-} old=${2:-}
 [[ -n $image ]] || fail "usage: $0 <image> [old container]"
 docker image inspect "$image" > /dev/null 2>&1 \
-    || fail "the image $image is not on this host; pull it or load the release tarball first (README: 获取镜像)"
+    || fail "the image $image is not on this host; get it first with scripts/fetch-image.sh (README: 获取镜像)"
 if [[ -e $ENV_FILE ]]; then
     echo "using the existing $ENV_FILE as it is (move it away to have it written again)"
     has=$(sed -n 's/^IMAGE=//p' "$ENV_FILE")

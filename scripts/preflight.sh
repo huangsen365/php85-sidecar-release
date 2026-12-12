@@ -184,7 +184,7 @@ elif [[ ${#movable[@]} -gt 0 ]]; then warn "no vhost sends PHP to 127.0.0.1:74NN
 
 # --- the values for .env
 envlines() {
-    echo "IMAGE=${IMAGE:-<the image tag you pulled or loaded>}"
+    echo "IMAGE=${IMAGE:-<the full name of the image, as scripts/fetch-image.sh prints it>}"
     echo "BIND_IP=$BIND_IP"
     echo "WWW_DIR=${WWW_DIR:-<host directory mounted at /var/www>}"
     echo "PHP74_LIB_DIR=$PHP74_LIB_DIR"

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # End to end on a test host (not on a server that runs the real sidecar): starts the stack with throwaway dirs and an
 # "old container" (CentOS 7's httpd 2.4.6 with a vhost and a php74 pool file in the form the servers use), then does
-# what an operator does, with the same scripts: preflight, deploy, lint, pool, vhost stage/test/apply, switch on,
-# checks, switch off, and the two undo scripts. The sidecar's www pool (8500, memory_limit 128M) plays the old 74NN
-# pool, reached through a forwarder on 127.0.0.1:7401 in the old container. Removes everything it started.
+# what an operator does, with the same scripts: preflight, deploy, fetch-image, lint, pool, vhost stage/test/apply,
+# switch on, checks, switch off, and the two undo scripts. The sidecar's www pool (8500, memory_limit 128M) plays the
+# old 74NN pool, reached through a forwarder on 127.0.0.1:7401 in the old container. Removes everything it started.
 # usage: tests/e2e.sh [image]      (default: newest php85-sidecar tag)      Run it as root: it sets file owners.
 set -uo pipefail
 [[ $EUID == 0 ]] || { echo "tests/e2e.sh gives files to the pool user (1000:1000): run it as root, e.g. sudo tests/e2e.sh" >&2; exit 2; }
@@ -13,6 +13,7 @@ ROOT=$(pwd)
 P=php85-e2e
 IMAGE=${1:-$(docker images php85-sidecar --format '{{.Repository}}:{{.Tag}}' | head -1)}
 BIND_IP=$(docker network inspect bridge -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 -F .)
+FETCH_IMAGE=php85-e2e-fetch FETCH_TAG=9.9.9-20000101      # a tiny image that plays a release for scripts/fetch-image.sh
 fails=0
 ok()  { echo "OK    $*"; }
 bad() { echo "FAIL  $*"; fails=$((fails + 1)); }
@@ -25,6 +26,7 @@ fi
 
 tmp=$(mktemp -d /tmp/$P.XXXXXX)
 cleanup() {
+    docker rmi $FETCH_IMAGE:$FETCH_TAG >/dev/null 2>&1
     docker rm -f $P-httpd >/dev/null 2>&1
     docker compose -p $P --env-file "$tmp/.env" down >/dev/null 2>&1
     rm -rf "$tmp"
@@ -92,6 +94,48 @@ o=$(dep php85-sidecar:no-such-tag $P-httpd); rc=$?
 pn=$(CONTAINER=$P scripts/preflight.sh $P 2>&1); rc=$?
 [[ $rc == 1 ]] && grep -q '^RESULT: FAILED' <<<"$pn" && ok "preflight refuses a container that is no old container" \
     || bad "preflight on the sidecar itself: exit $rc, $(tail -1 <<<"$pn")"
+
+# scripts/fetch-image.sh: a release's offline image comes from the first place that has it, is checked against its
+# .sha256 and loaded. The old container's httpd plays the release hosts: "parts" carries the tarball in two parts as
+# the mirror on Gitee does, "damaged" the same with one part changed, "whole" one file as GitHub does. The registry
+# is never asked (SOURCES), and the image is a few bytes made here, so nothing leaves the host.
+ff=php85-sidecar_$FETCH_TAG.tar.gz
+rel=$tmp/www/test.local/public/rel
+mkdir -p "$rel"/{parts,damaged,whole}/download/v$FETCH_TAG "$tmp/fetch-ctx"
+echo e2e > "$tmp/fetch-ctx/marker"
+printf 'FROM scratch\nCOPY marker /marker\n' > "$tmp/fetch-ctx/Dockerfile"
+if docker build -q -t $FETCH_IMAGE:$FETCH_TAG "$tmp/fetch-ctx" >/dev/null 2>&1; then
+    docker save $FETCH_IMAGE:$FETCH_TAG | gzip > "$rel/whole/download/v$FETCH_TAG/$ff"
+    docker rmi $FETCH_IMAGE:$FETCH_TAG >/dev/null
+    (cd "$rel/whole/download/v$FETCH_TAG" && sha256sum $ff > $ff.sha256)
+    split -b $(( $(stat -c %s "$rel/whole/download/v$FETCH_TAG/$ff") / 2 + 1 )) -d "$rel/whole/download/v$FETCH_TAG/$ff" "$rel/parts/download/v$FETCH_TAG/$ff.part-"
+    cp "$rel/whole/download/v$FETCH_TAG/$ff.sha256" "$rel/parts/download/v$FETCH_TAG/"
+    cp "$rel/parts/download/v$FETCH_TAG/"* "$rel/damaged/download/v$FETCH_TAG/"
+    printf x >> "$rel/damaged/download/v$FETCH_TAG/$ff.part-01"
+    fetch() { env REPO_IMAGE=$FETCH_IMAGE DIST="$tmp/dist" SOURCES="gitee github" CONNECT_TIMEOUT=5 "$@" scripts/fetch-image.sh $FETCH_TAG 2>&1; }
+    there() { docker image inspect $FETCH_IMAGE:$FETCH_TAG >/dev/null 2>&1; }
+    o=$(fetch GITEE_RELEASES="http://$web/rel/parts" GITHUB_RELEASES="http://$web/rel/none"); rc=$?
+    [[ $rc == 0 ]] && grep -q "is on this host, from Gitee" <<<"$o" && [[ $(tail -1 <<<"$o") == "RESULT: OK" ]] && there \
+        && ok "fetch-image: two parts from the first host joined, checked and loaded" || bad "fetch-image from parts (exit $rc): $(brief "$o")"
+    o=$(fetch GITEE_RELEASES="http://$web/rel/none" GITHUB_RELEASES="http://$web/rel/none"); rc=$?
+    [[ $rc == 0 ]] && grep -q 'is on this host already' <<<"$o" && ok "fetch-image again: the image is there, nothing asked for" \
+        || bad "fetch-image again (exit $rc): $(brief "$o")"
+    docker rmi $FETCH_IMAGE:$FETCH_TAG >/dev/null; rm -rf "$tmp/dist"
+    o=$(fetch GITEE_RELEASES="http://$web/rel/damaged" GITHUB_RELEASES="http://$web/rel/whole"); rc=$?
+    [[ $rc == 0 ]] && grep -q "from Gitee does not match" <<<"$o" && grep -q "is on this host, from GitHub" <<<"$o" && there \
+        && ok "fetch-image: a damaged part is refused, the second host's file is checked and loaded" || bad "fetch-image with a damaged part (exit $rc): $(brief "$o")"
+    docker rmi $FETCH_IMAGE:$FETCH_TAG >/dev/null
+    o=$(fetch GITEE_RELEASES="http://$web/rel/none" GITHUB_RELEASES="http://$web/rel/none"); rc=$?
+    [[ $rc == 0 ]] && grep -q "from the files already in $tmp/dist" <<<"$o" && there \
+        && ok "fetch-image: files put into dist/ by hand are checked and loaded without a host" || bad "fetch-image from dist/ (exit $rc): $(brief "$o")"
+    docker rmi $FETCH_IMAGE:$FETCH_TAG >/dev/null; rm -rf "$tmp/dist"
+    o=$(fetch GITEE_RELEASES="http://$web/rel/none" GITHUB_RELEASES="http://$web/rel/none"); rc=$?
+    [[ $rc == 1 ]] && grep -q '^By hand:' <<<"$o" && [[ $(tail -1 <<<"$o") == "RESULT: FAILED" ]] && ! there \
+        && ok "fetch-image fails when no host has the release, and says what to do by hand" || bad "fetch-image with no source: exit $rc, $(brief "$o")"
+    rm -rf "$rel" "$tmp/dist"
+else
+    bad "fetch-image: could not build the tiny image that plays the release"
+fi
 
 # Site ports past 7409 (servers whose php74 sites already use 7402-7410): 7411 maps to 8511, and 8519 is published.
 sed 's/7401/7411/g' tests/e2e/php-fpm_7401_test.local_NEW2.conf > "$tmp/php-fpm_7411_test.local_NEW2.conf"
